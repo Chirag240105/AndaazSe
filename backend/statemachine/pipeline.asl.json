@@ -1,0 +1,254 @@
+{
+  "Comment": "Andaaz Se recipe pipeline. One video in, ordered recipe steps out. Every stage has a contract; every failure lands in MarkFailed with the stage name so the UI can say something human.",
+  "StartAt": "MarkRunning",
+  "TimeoutSeconds": 900,
+  "States": {
+    "MarkRunning": {
+      "Type": "Task",
+      "Comment": "status=RUNNING, stage=LISTENING before any work starts.",
+      "Resource": "arn:aws:states:::aws-sdk:dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${JobsTable}",
+        "Key": { "PK": { "S.$": "$.pk" }, "SK": { "S": "META" } },
+        "UpdateExpression": "SET #st = :st, stage = :stage",
+        "ExpressionAttributeNames": { "#st": "status" },
+        "ExpressionAttributeValues": {
+          ":st": { "S": "RUNNING" },
+          ":stage": { "S": "LISTENING" }
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": ["DynamoDB.ProvisionedThroughputExceededException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Next": "ExtractAudio"
+    },
+
+    "ExtractAudio": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ExtractAudioFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": { "output.$": "$.Payload" },
+      "ResultPath": "$.stage",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 4
+        }
+      ],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "FailExtract" }],
+      "Next": "StartTranscribe"
+    },
+    "FailExtract": {
+      "Type": "Pass",
+      "Parameters": {
+        "jobId.$": "$.jobId",
+        "pk.$": "$.pk",
+        "failedStage": "EXTRACT_AUDIO",
+        "failureMessage.$": "States.JsonToString($.error)"
+      },
+      "Next": "MarkFailed"
+    },
+
+    "StartTranscribe": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${StartTranscribeFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": { "output.$": "$.Payload" },
+      "ResultPath": "$.stage",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 4
+        }
+      ],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "FailTranscribe" }],
+      "Next": "WaitForTranscript"
+    },
+    "WaitForTranscript": {
+      "Type": "Wait",
+      "Comment": "Transcribe is async. Poll every 15 s; the state machine timeout caps the total wait.",
+      "Seconds": 15,
+      "Next": "CheckTranscribe"
+    },
+    "CheckTranscribe": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CheckTranscribeFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": { "output.$": "$.Payload" },
+      "ResultPath": "$.stage",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "FailTranscribe" }],
+      "Next": "TranscriptChoice"
+    },
+    "TranscriptChoice": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.stage.output.transcriptionStatus", "StringEquals": "COMPLETED", "Next": "SampleFrames" },
+        { "Variable": "$.stage.output.transcriptionStatus", "StringEquals": "FAILED", "Next": "FailTranscribe" }
+      ],
+      "Default": "WaitForTranscript"
+    },
+    "FailTranscribe": {
+      "Type": "Pass",
+      "Parameters": {
+        "jobId.$": "$.jobId",
+        "pk.$": "$.pk",
+        "failedStage": "TRANSCRIBE",
+        "failureMessage.$": "States.JsonToString($.error)"
+      },
+      "Next": "MarkFailed"
+    },
+
+    "SampleFrames": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${SampleFramesFunctionArn}",
+        "Payload.$": "$.stage.output"
+      },
+      "ResultSelector": { "output.$": "$.Payload" },
+      "ResultPath": "$.stage",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 4
+        }
+      ],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "FailFrames" }],
+      "Next": "AgentSteps"
+    },
+    "FailFrames": {
+      "Type": "Pass",
+      "Parameters": {
+        "jobId.$": "$.jobId",
+        "pk.$": "$.pk",
+        "failedStage": "SAMPLE_FRAMES",
+        "failureMessage.$": "States.JsonToString($.error)"
+      },
+      "Next": "MarkFailed"
+    },
+
+    "AgentSteps": {
+      "Type": "Task",
+      "Comment": "The AI stage. It never throws for a model problem: it falls back to the deterministic parser instead.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AgentStepsFunctionArn}",
+        "Payload.$": "$.stage.output"
+      },
+      "ResultSelector": { "output.$": "$.Payload" },
+      "ResultPath": "$.stage",
+      "TimeoutSeconds": 600,
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 3,
+          "MaxAttempts": 2,
+          "BackoffRate": 3
+        }
+      ],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "FailAgent" }],
+      "Next": "AssembleRecipe"
+    },
+    "FailAgent": {
+      "Type": "Pass",
+      "Parameters": {
+        "jobId.$": "$.jobId",
+        "pk.$": "$.pk",
+        "failedStage": "AGENT",
+        "failureMessage.$": "States.JsonToString($.error)"
+      },
+      "Next": "MarkFailed"
+    },
+
+    "AssembleRecipe": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AssembleRecipeFunctionArn}",
+        "Payload.$": "$.stage.output"
+      },
+      "ResultSelector": { "output.$": "$.Payload" },
+      "ResultPath": "$.stage",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "FailAssemble" }],
+      "Next": "MarkComplete"
+    },
+    "FailAssemble": {
+      "Type": "Pass",
+      "Parameters": {
+        "jobId.$": "$.jobId",
+        "pk.$": "$.pk",
+        "failedStage": "ASSEMBLE",
+        "failureMessage.$": "States.JsonToString($.error)"
+      },
+      "Next": "MarkFailed"
+    },
+
+    "MarkComplete": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${JobsTable}",
+        "Key": { "PK": { "S.$": "$.pk" }, "SK": { "S": "META" } },
+        "UpdateExpression": "SET #st = :st, stage = :stage",
+        "ExpressionAttributeNames": { "#st": "status" },
+        "ExpressionAttributeValues": {
+          ":st": { "S": "COMPLETE" },
+          ":stage": { "S": "DONE" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "Done"
+    },
+
+    "MarkFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${JobsTable}",
+        "Key": { "PK": { "S.$": "$.pk" }, "SK": { "S": "META" } },
+        "UpdateExpression": "SET #st = :st, failedAt = :f, #msg = :m",
+        "ExpressionAttributeNames": { "#st": "status", "#msg": "message" },
+        "ExpressionAttributeValues": {
+          ":st": { "S": "FAILED" },
+          ":f": { "S.$": "$.failedStage" },
+          ":m": { "S.$": "$.failureMessage" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "Failed"
+    },
+
+    "Done": { "Type": "Succeed" },
+    "Failed": {
+      "Type": "Fail",
+      "Error": "PipelineFailed",
+      "Cause": "A stage failed. The job row carries failedAt and message for the UI."
+    }
+  }
+}

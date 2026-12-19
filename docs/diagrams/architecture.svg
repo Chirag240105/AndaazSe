@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 880" width="1160" height="880" role="img" aria-label="Andaaz Se system architecture: phone uploads a video through API Gateway to S3, Step Functions runs a five-stage pipeline on Lambda using Transcribe, Bedrock and ffmpeg, and results land in DynamoDB and S3 for the recipe view.">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2B2320"/>
+    </marker>
+    <marker id="arrowSoft" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6B5D52"/>
+    </marker>
+    <style>
+      .bg{fill:#FFF6E5}
+      .card{fill:#FFFDF8;stroke:#DCC9AC;stroke-width:1.5}
+      .cardHaldi{fill:#FDF0DC;stroke:#E9A23B;stroke-width:2}
+      .cardGajar{fill:#FCEADF;stroke:#E2662B;stroke-width:2}
+      .cardGreen{fill:#EDF1EA;stroke:#4F6B4A;stroke-width:2}
+      .band{fill:#E9A23B;opacity:0.14}
+      .t1{font-family:Georgia,'Times New Roman',serif;fill:#2B2320}
+      .t2{font-family:Helvetica,Arial,sans-serif;fill:#2B2320}
+      .t3{font-family:Helvetica,Arial,sans-serif;fill:#6B5D52}
+      .solid{stroke:#2B2320;stroke-width:1.7;fill:none}
+      .dash{stroke:#6B5D52;stroke-width:1.6;fill:none;stroke-dasharray:6 5}
+      .stage{fill:#FFFDF8;stroke:#E2662B;stroke-width:1.8}
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1160" height="880"/>
+
+  <text class="t1" x="48" y="56" font-size="31" font-weight="bold">Andaaz Se — system architecture</text>
+  <text class="t3" x="48" y="84" font-size="15">One phone video in. A followable recipe out. Fully serverless on AWS.</text>
+
+  <!-- ================= 1 INGEST ================= -->
+  <rect class="band" x="36" y="112" width="1088" height="228" rx="14"/>
+  <text class="t2" x="52" y="136" font-size="12" font-weight="bold" letter-spacing="1.6">1 · INGEST</text>
+
+  <!-- phone -->
+  <rect class="cardHaldi" x="48" y="150" width="200" height="122" rx="12"/>
+  <text class="t2" x="64" y="180" font-size="16" font-weight="bold">Phone · React PWA</text>
+  <text class="t3" x="64" y="203" font-size="12.5">Record · Upload · Processing</text>
+  <text class="t3" x="64" y="222" font-size="12.5">Recipe · Review · Cook-along</text>
+  <text class="t3" x="64" y="252" font-size="12">mobile-first, 420 × 900</text>
+
+  <!-- api gateway -->
+  <rect class="card" x="310" y="168" width="170" height="86" rx="12"/>
+  <text class="t2" x="326" y="198" font-size="15" font-weight="bold">API Gateway</text>
+  <text class="t3" x="326" y="218" font-size="12">HTTP API</text>
+  <text class="t3" x="326" y="236" font-size="12">CORS + throttling</text>
+
+  <!-- create_job -->
+  <rect class="card" x="540" y="168" width="180" height="86" rx="12"/>
+  <text class="t2" x="556" y="198" font-size="15" font-weight="bold">create_job λ</text>
+  <text class="t3" x="556" y="218" font-size="12">writes job row,</text>
+  <text class="t3" x="556" y="236" font-size="12">starts the pipeline</text>
+
+  <!-- s3 raw -->
+  <rect class="card" x="790" y="140" width="200" height="78" rx="12"/>
+  <text class="t2" x="806" y="168" font-size="15" font-weight="bold">S3 · raw</text>
+  <text class="t3" x="806" y="188" font-size="12">source.mp4</text>
+  <text class="t3" x="806" y="205" font-size="11.5">presigned PUT, 15 min</text>
+
+  <!-- dynamodb jobs -->
+  <rect class="card" x="790" y="250" width="200" height="78" rx="12"/>
+  <text class="t2" x="806" y="278" font-size="15" font-weight="bold">DynamoDB · jobs</text>
+  <text class="t3" x="806" y="298" font-size="12">JOB#&lt;id&gt; / META</text>
+  <text class="t3" x="806" y="315" font-size="11.5">status, stage, failedAt</text>
+
+  <!-- ingest arrows -->
+  <path class="solid" marker-end="url(#arrow)" d="M248 211 H304"/>
+  <path class="solid" marker-end="url(#arrow)" d="M480 211 H534"/>
+  <path class="solid" marker-end="url(#arrow)" d="M720 196 H784"/>
+  <path class="solid" marker-end="url(#arrow)" d="M720 236 C750 236 762 270 784 278"/>
+
+  <!-- poll (dashed) -->
+  <path class="dash" marker-end="url(#arrowSoft)" d="M790 310 H252 V274"/>
+  <text class="t3" x="300" y="303" font-size="11.5">poll GET /jobs/{id} every 2.5 s</text>
+
+  <!-- ================= 2 PIPELINE ================= -->
+  <rect class="band" x="36" y="356" width="1088" height="286" rx="14"/>
+  <text class="t2" x="52" y="380" font-size="12" font-weight="bold" letter-spacing="1.6">2 · PIPELINE</text>
+
+  <rect class="cardGajar" x="48" y="392" width="1016" height="60" rx="10"/>
+  <text class="t2" x="68" y="420" font-size="15" font-weight="bold">AWS Step Functions</text>
+  <text class="t3" x="68" y="440" font-size="12">statemachine/pipeline.asl.json — per-stage retries, catch → MarkFailed, execution history is the demo timeline</text>
+
+  <!-- stages -->
+  <rect class="stage" x="48" y="500" width="176" height="112" rx="10"/>
+  <text class="t2" x="62" y="528" font-size="14" font-weight="bold">extract_audio</text>
+  <text class="t3" x="62" y="549" font-size="11.5">ffmpeg</text>
+  <text class="t3" x="62" y="566" font-size="11.5">16 kHz mono WAV</text>
+  <text class="t3" x="62" y="590" font-size="11">40 MB → ~2 MB</text>
+
+  <rect class="stage" x="258" y="500" width="176" height="112" rx="10"/>
+  <text class="t2" x="272" y="528" font-size="14" font-weight="bold">transcribe</text>
+  <text class="t3" x="272" y="549" font-size="11.5">Amazon Transcribe</text>
+  <text class="t3" x="272" y="566" font-size="11.5">hi-IN, word timestamps</text>
+  <text class="t3" x="272" y="590" font-size="11">start + poll loop</text>
+
+  <rect class="stage" x="468" y="500" width="176" height="112" rx="10"/>
+  <text class="t2" x="482" y="528" font-size="14" font-weight="bold">sample_frames</text>
+  <text class="t3" x="482" y="549" font-size="11.5">ffmpeg</text>
+  <text class="t3" x="482" y="566" font-size="11.5">1 frame / 2 s</text>
+  <text class="t3" x="482" y="590" font-size="11">capped at 180</text>
+
+  <rect class="stage" x="678" y="500" width="176" height="112" rx="10"/>
+  <text class="t2" x="692" y="528" font-size="14" font-weight="bold">agent_steps</text>
+  <text class="t3" x="692" y="549" font-size="11.5">Amazon Bedrock</text>
+  <text class="t3" x="692" y="566" font-size="11.5">text + vision</text>
+  <text class="t3" x="692" y="590" font-size="11">fallback parser</text>
+
+  <rect class="stage" x="888" y="500" width="176" height="112" rx="10"/>
+  <text class="t2" x="902" y="528" font-size="14" font-weight="bold">assemble_recipe</text>
+  <text class="t3" x="902" y="549" font-size="11.5">validate schema</text>
+  <text class="t3" x="902" y="566" font-size="11.5">enforce ranges</text>
+  <text class="t3" x="902" y="590" font-size="11">write STEP#n</text>
+
+  <path class="solid" marker-end="url(#arrow)" d="M136 452 V496"/>
+  <path class="solid" marker-end="url(#arrow)" d="M224 556 H254"/>
+  <path class="solid" marker-end="url(#arrow)" d="M434 556 H464"/>
+  <path class="solid" marker-end="url(#arrow)" d="M644 556 H674"/>
+  <path class="solid" marker-end="url(#arrow)" d="M854 556 H884"/>
+
+  <!-- ================= 3 OUTPUT ================= -->
+  <rect class="band" x="36" y="658" width="1088" height="150" rx="14"/>
+  <text class="t2" x="52" y="682" font-size="12" font-weight="bold" letter-spacing="1.6">3 · OUTPUT</text>
+
+  <rect class="cardGreen" x="48" y="698" width="320" height="96" rx="12"/>
+  <text class="t2" x="64" y="726" font-size="15" font-weight="bold">S3 · artifacts</text>
+  <text class="t3" x="64" y="747" font-size="12">frames/f_0001.jpg … f_0180.jpg</text>
+  <text class="t3" x="64" y="766" font-size="12">audio.wav · transcript.json</text>
+  <text class="t3" x="64" y="784" font-size="11.5">lifecycle: expire after 30 days</text>
+
+  <rect class="cardGreen" x="404" y="698" width="320" height="96" rx="12"/>
+  <text class="t2" x="420" y="726" font-size="15" font-weight="bold">DynamoDB · recipe steps</text>
+  <text class="t3" x="420" y="747" font-size="12">STEP#n — said, estimate, cue,</text>
+  <text class="t3" x="420" y="766" font-size="12">confidence, frameKey, verified</text>
+  <text class="t3" x="420" y="784" font-size="11.5">one Query returns the whole recipe</text>
+
+  <rect class="cardGreen" x="760" y="698" width="304" height="96" rx="12"/>
+  <text class="t2" x="776" y="726" font-size="15" font-weight="bold">Recipe view</text>
+  <text class="t3" x="776" y="747" font-size="12">video synced to steps,</text>
+  <text class="t3" x="776" y="766" font-size="12">cue photo + her voice clip</text>
+  <text class="t3" x="776" y="784" font-size="11.5">"Confirm with dadi" badge</text>
+
+  <path class="solid" marker-end="url(#arrow)" d="M346 612 V660 H208 V694"/>
+  <path class="solid" marker-end="url(#arrow)" d="M976 612 V660 H564 V694"/>
+  <path class="solid" marker-end="url(#arrow)" d="M724 746 H756"/>
+
+  <text class="t3" x="48" y="846" font-size="12">Solid arrows: data flow · Dashed: status polling · Everything runs in ap-south-1 · No servers, no API keys, IAM roles only.</text>
+  <text class="t3" x="48" y="866" font-size="11">Andaaz Se · Winter Hacks 2026 · Bharat Builds Tour · docs/diagrams/architecture.svg</text>
+</svg>

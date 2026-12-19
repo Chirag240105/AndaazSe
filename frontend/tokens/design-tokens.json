@@ -1,0 +1,39 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "name": "Andaaz Se",
+  "version": "1.0.0",
+  "color": {
+    "bg": { "base": "#FFF6E5", "raised": "#FFFDF8", "sunken": "#F6E7CE" },
+    "accent": { "haldi": "#E9A23B", "gajar": "#E2662B", "cardamom": "#4F6B4A", "gajarInk": "#B04A1E", "gajarWash": "#FCEADF", "haldiWash": "#FDF0DC" },
+    "ink": { "primary": "#2B2320", "secondary": "#6B5D52", "muted": "#A2937F" },
+    "line": { "hair": "#DCC9AC" },
+    "state": { "warn": "#C8791C", "error": "#B23A2E", "ok": "#4F6B4A" },
+    "confidence": { "high": "#4F6B4A", "medium": "#C8791C", "low": "#B23A2E" }
+  },
+  "font": {
+    "display": { "family": "Fraunces", "fallback": ["Noto Serif", "Georgia", "serif"] },
+    "body": { "family": "Inter", "fallback": ["Noto Sans Devanagari", "system-ui", "sans-serif"] },
+    "hand": { "family": "Caveat", "fallback": ["Segoe Script", "cursive"] }
+  },
+  "fontSize": {
+    "display": "34px", "heading": "22px", "body": "16px", "bodyDeva": "17px",
+    "herWords": "22px", "meta": "13px", "eyebrow": "11px", "cookAlong": "30px", "cookAlongEstimate": "28px"
+  },
+  "lineHeight": { "display": "38px", "heading": "28px", "body": "24px", "bodyDeva": "28px", "herWords": "30px", "cookAlong": "40px" },
+  "space": { "1": "4px", "2": "8px", "3": "12px", "4": "16px", "5": "20px", "6": "24px", "8": "32px", "10": "40px", "14": "56px" },
+  "radius": { "sm": "8px", "md": "14px", "lg": "20px", "sheet": "28px", "full": "999px" },
+  "shadow": {
+    "card": "0 2px 10px rgba(43,35,32,.06)",
+    "sheet": "0 -8px 32px rgba(43,35,32,.14)",
+    "press": "inset 0 1px 0 rgba(255,255,255,.35)"
+  },
+  "size": { "frame": { "w": 420, "h": 900 }, "gutter": "20px", "tapTarget": "44px", "primaryButtonHeight": "56px", "sheetButtonHeight": "64px" },
+  "motion": {
+    "screenPush": { "duration": "280ms", "easing": "cubic-bezier(.2,.8,.2,1)" },
+    "sheetUp": { "duration": "320ms", "easing": "cubic-bezier(.2,.8,.2,1)" },
+    "chipTap": { "duration": "180ms", "easing": "ease-out" },
+    "stepHighlight": { "duration": "220ms", "easing": "ease-out" },
+    "stageChange": { "duration": "600ms", "easing": "ease-in-out" }
+  },
+  "breakpoint": { "sm": "420px", "md": "768px", "lg": "1024px", "xl": "1440px" }
+}

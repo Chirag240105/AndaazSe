@@ -1,0 +1,11 @@
+{
+  "apiVersion": "1",
+  "jobId": "j_8f2c1d",
+  "dishName": "Gajar ka halwa",
+  "status": "FAILED",
+  "stage": "LISTENING",
+  "failedAt": "TRANSCRIBE",
+  "message": "Could not read the audio. Try a quieter room or a longer video.",
+  "retryable": true,
+  "elapsedSeconds": 41
+}

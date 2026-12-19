@@ -1,0 +1,426 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Andaaz Se - turns one phone video of someone cooking into a structured,
+  followable recipe. Serverless: API Gateway, Lambda, Step Functions, S3,
+  DynamoDB, Transcribe and Bedrock.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, prod]
+  AllowedOrigins:
+    Type: String
+    Default: "http://localhost:5173"
+    Description: Comma-separated CORS allowlist. No wildcard in production.
+  BedrockTextModelId:
+    Type: String
+    Default: "anthropic.claude-3-5-sonnet-20241022-v2:0"
+    Description: Must be enabled in Bedrock model access for this region.
+  BedrockVisionModelId:
+    Type: String
+    Default: "anthropic.claude-3-5-sonnet-20241022-v2:0"
+    Description: A multimodal model. Must accept images.
+  TranscribeLanguageCode:
+    Type: String
+    Default: hi-IN
+  MaxUploadMb:
+    Type: Number
+    Default: 150
+  FrameIntervalSeconds:
+    Type: Number
+    Default: 2
+  MaxFrames:
+    Type: Number
+    Default: 180
+  MaxAndaazPhrases:
+    Type: Number
+    Default: 12
+  LogLevel:
+    Type: String
+    Default: INFO
+
+Globals:
+  # NOTE: Runtime is set per function, not here, because the two ffmpeg stages
+  # are container images and cannot have a Runtime.
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Architectures: [x86_64]
+    Environment:
+      Variables:
+        JOBS_TABLE: !Ref JobsTable
+        RAW_BUCKET: !Ref RawBucket
+        ARTIFACTS_BUCKET: !Ref ArtifactsBucket
+        BEDROCK_TEXT_MODEL_ID: !Ref BedrockTextModelId
+        BEDROCK_VISION_MODEL_ID: !Ref BedrockVisionModelId
+        TRANSCRIBE_LANGUAGE_CODE: !Ref TranscribeLanguageCode
+        MAX_UPLOAD_MB: !Ref MaxUploadMb
+        FRAME_INTERVAL_SECONDS: !Ref FrameIntervalSeconds
+        MAX_FRAMES: !Ref MaxFrames
+        MAX_ANDAZ_PHRASES: !Ref MaxAndaazPhrases
+        ALLOWED_ORIGINS: !Ref AllowedOrigins
+        LOG_LEVEL: !Ref LogLevel
+        # The state machine ARN is built from the name instead of !Ref Pipeline.
+        # Why: the state machine references the function ARNs, so !Ref here
+        # would create a circular dependency and CloudFormation would refuse.
+        PIPELINE_STATE_MACHINE_ARN: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-pipeline"
+
+Resources:
+  # ---------------------------------------------------------------------
+  # Storage
+  # ---------------------------------------------------------------------
+  RawBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-raw-video
+            Status: Enabled
+            ExpirationInDays: 7
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [PUT, GET]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            MaxAge: 3000
+
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-artifacts
+            Status: Enabled
+            ExpirationInDays: 30
+
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: GSI1PK, AttributeType: S }
+        - { AttributeName: GSI1SK, AttributeType: S }
+        - { AttributeName: GSI2PK, AttributeType: S }
+        - { AttributeName: GSI2SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - { AttributeName: GSI1PK, KeyType: HASH }
+            - { AttributeName: GSI1SK, KeyType: RANGE }
+          Projection: { ProjectionType: KEYS_ONLY }
+        - IndexName: GSI2
+          KeySchema:
+            - { AttributeName: GSI2PK, KeyType: HASH }
+            - { AttributeName: GSI2SK, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ---------------------------------------------------------------------
+  # HTTP API
+  # ---------------------------------------------------------------------
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Stage
+      CorsConfiguration:
+        AllowOrigins: !Split [",", !Ref AllowedOrigins]
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        AllowHeaders: [content-type]
+        MaxAge: 600
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+
+  # ---------------------------------------------------------------------
+  # API functions
+  # ---------------------------------------------------------------------
+  UploadUrlFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      CodeUri: ./src
+      Handler: api.upload_url.app.handler
+      Description: Presigned PUT for a direct browser-to-S3 upload.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${RawBucket.Arn}/jobs/*"
+
+  CreateJobFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      CodeUri: ./src
+      Handler: api.create_job.app.handler
+      Description: Creates the job row and starts the pipeline. Reference implementation.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt JobsTable.Arn
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "${RawBucket.Arn}/jobs/*"
+            - Effect: Allow
+              Action: states:StartExecution
+              Resource: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-pipeline"
+      Events:
+        CreateJob:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /jobs
+            Method: POST
+
+  GetJobFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      CodeUri: ./src
+      Handler: api.get_job.app.handler
+      Description: Job status and, when complete, the whole recipe.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query]
+              Resource:
+                - !GetAtt JobsTable.Arn
+                - !Sub "${JobsTable.Arn}/index/*"
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource:
+                - !Sub "${RawBucket.Arn}/jobs/*"
+                - !Sub "${ArtifactsBucket.Arn}/jobs/*"
+      Events:
+        GetJob:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /jobs/{jobId}
+            Method: GET
+
+  UpdateStepFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      CodeUri: ./src
+      Handler: api.update_step.app.handler
+      Description: The family's correction and "Dadi approved" write.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt JobsTable.Arn
+      Events:
+        UpdateStep:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /jobs/{jobId}/steps/{step}
+            Method: PATCH
+
+  # ---------------------------------------------------------------------
+  # Pipeline stages
+  # ---------------------------------------------------------------------
+  ExtractAudioFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: ./src
+      Dockerfile: stages/extract_audio/Dockerfile
+      DockerTag: python3.12-v1
+    Properties:
+      PackageType: Image
+      Timeout: 300
+      MemorySize: 2048
+      Description: ffmpeg - video to 16 kHz mono WAV.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "${RawBucket.Arn}/jobs/*"
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${ArtifactsBucket.Arn}/jobs/*"
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt JobsTable.Arn
+
+  SampleFramesFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: ./src
+      Dockerfile: stages/sample_frames/Dockerfile
+      DockerTag: python3.12-v1
+    Properties:
+      PackageType: Image
+      Timeout: 300
+      MemorySize: 2048
+      Description: ffmpeg - one JPEG every N seconds, capped.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "${RawBucket.Arn}/jobs/*"
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${ArtifactsBucket.Arn}/jobs/*"
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt JobsTable.Arn
+
+  StartTranscribeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      CodeUri: ./src
+      Handler: stages.start_transcribe.app.handler
+      Description: Starts an async Transcribe job on the extracted audio.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [transcribe:StartTranscriptionJob, transcribe:GetTranscriptionJob]
+              Resource: "*"
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${ArtifactsBucket.Arn}/jobs/*"
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt JobsTable.Arn
+
+  CheckTranscribeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      CodeUri: ./src
+      Handler: stages.check_transcribe.app.handler
+      Description: Polls Transcribe and normalises the transcript.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [transcribe:GetTranscriptionJob]
+              Resource: "*"
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub "${ArtifactsBucket.Arn}/jobs/*"
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt JobsTable.Arn
+
+  AgentStepsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      CodeUri: ./src
+      Handler: stages.agent_steps.app.handler
+      Timeout: 600
+      MemorySize: 1024
+      Description: The AI stage - segmentation on Bedrock, then vision grounding per andaaz phrase.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel]
+              Resource:
+                - !Sub "arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockTextModelId}"
+                - !Sub "arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockVisionModelId}"
+            - Effect: Allow
+              Action: [s3:GetObject]
+              Resource: !Sub "${ArtifactsBucket.Arn}/jobs/*"
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt JobsTable.Arn
+
+  AssembleRecipeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      CodeUri: ./src
+      Handler: stages.assemble_recipe.app.handler
+      Description: Validates, enforces ranges, and writes the STEP rows.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:Query, dynamodb:DeleteItem, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt JobsTable.Arn
+                - !Sub "${JobsTable.Arn}/index/*"
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${ArtifactsBucket.Arn}/jobs/*"
+
+  # ---------------------------------------------------------------------
+  # Orchestration
+  # ---------------------------------------------------------------------
+  Pipeline:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub "${AWS::StackName}-pipeline"
+      Type: STANDARD
+      DefinitionUri: statemachine/pipeline.asl.json
+      DefinitionSubstitutions:
+        JobsTable: !Ref JobsTable
+        ExtractAudioFunctionArn: !GetAtt ExtractAudioFunction.Arn
+        StartTranscribeFunctionArn: !GetAtt StartTranscribeFunction.Arn
+        CheckTranscribeFunctionArn: !GetAtt CheckTranscribeFunction.Arn
+        SampleFramesFunctionArn: !GetAtt SampleFramesFunction.Arn
+        AgentStepsFunctionArn: !GetAtt AgentStepsFunction.Arn
+        AssembleRecipeFunctionArn: !GetAtt AssembleRecipeFunction.Arn
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt JobsTable.Arn
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !GetAtt ExtractAudioFunction.Arn
+                - !GetAtt StartTranscribeFunction.Arn
+                - !GetAtt CheckTranscribeFunction.Arn
+                - !GetAtt SampleFramesFunction.Arn
+                - !GetAtt AgentStepsFunction.Arn
+                - !GetAtt AssembleRecipeFunction.Arn
+            - Effect: Allow
+              Action: [logs:CreateLogDelivery, logs:GetLogDelivery, logs:UpdateLogDelivery,
+                       logs:DeleteLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy,
+                       logs:DescribeResourcePolicies, logs:DescribeLogGroups]
+              Resource: "*"
+
+Outputs:
+  ApiBaseUrl:
+    Description: Put this in VITE_API_BASE_URL
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}"
+  RawBucketName:
+    Value: !Ref RawBucket
+  ArtifactsBucketName:
+    Value: !Ref ArtifactsBucket
+  JobsTableName:
+    Value: !Ref JobsTable
+  PipelineStateMachineArn:
+    Value: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-pipeline"

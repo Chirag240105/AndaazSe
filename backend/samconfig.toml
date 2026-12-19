@@ -1,0 +1,26 @@
+version = 0.1
+
+[default.global.parameters]
+stack_name = "andaaz-se"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+region = "ap-south-1"
+parameter_overrides = "Stage=prod AllowedOrigins=\"http://localhost:5173\""
+
+[default.local_start_api.parameters]
+warm_containers = "EAGER"
+
+[prod.deploy.parameters]
+stack_name = "andaaz-se"
+resolve_s3 = true
+s3_prefix = "andaaz-se"
+region = "ap-south-1"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true

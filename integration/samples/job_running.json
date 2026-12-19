@@ -1,0 +1,9 @@
+{
+  "apiVersion": "1",
+  "jobId": "j_8f2c1d",
+  "dishName": "Gajar ka halwa",
+  "status": "RUNNING",
+  "stage": "WATCHING",
+  "progress": 0.55,
+  "elapsedSeconds": 74
+}

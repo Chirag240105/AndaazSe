@@ -1,0 +1,42 @@
+# Environment and secrets — never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials
+.aws/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+.aws-sam/
+samconfig.local.toml
+
+# Node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Media and build artifacts (use S3 or Git LFS, not git)
+*.mp4
+*.mov
+*.wav
+*.m4a
+*.mp3
+!integration/samples/*.json
+frames/
+tmp/
+out/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json

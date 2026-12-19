@@ -1,0 +1,218 @@
+{
+  "info": {
+    "name": "Andaaz Se",
+    "description": "Turn one phone video into a followable recipe. Run in order: health, upload-url, create job, poll. Set `baseUrl` to your ApiBaseUrl output.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "jobId",
+      "value": ""
+    },
+    {
+      "key": "s3Key",
+      "value": ""
+    },
+    {
+      "key": "uploadUrl",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0 \u00b7 Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "health"
+          ]
+        },
+        "description": "Confirms the API is up."
+      }
+    },
+    {
+      "name": "1 \u00b7 Upload URL",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/upload-url",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "upload-url"
+          ]
+        },
+        "description": "Returns a presigned PUT. Upload the file yourself with a PUT to uploadUrl (Binary body), or skip straight to step 2 with the sample key.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"filename\": \"halwa.mp4\",\n  \"contentType\": \"video/mp4\",\n  \"sizeBytes\": 41234567\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "if (body.s3Key) { pm.collectionVariables.set('s3Key', body.s3Key); }",
+              "console.log(body);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 \u00b7 Create job",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/jobs",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "jobs"
+          ]
+        },
+        "description": "Starts the Step Functions pipeline. Stores jobId for the next request.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"s3Key\": \"{{s3Key}}\",\n  \"dishName\": \"Gajar ka halwa\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "if (body.jobId) { pm.collectionVariables.set('jobId', body.jobId); }",
+              "console.log(body);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 \u00b7 Get job (poll)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/jobs/{{jobId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "jobs",
+            "{{jobId}}"
+          ]
+        },
+        "description": "Poll every 2.5 s. status moves QUEUED \u2192 RUNNING \u2192 COMPLETE. stage tells you which processing animation to show."
+      }
+    },
+    {
+      "name": "4 \u00b7 Correct a step",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/jobs/{{jobId}}/steps/3",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "jobs",
+            "{{jobId}}",
+            "steps",
+            "3"
+          ]
+        },
+        "description": "The family's correction. Sets confidence to high and rebuilds the estimate as a range.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"low\": 3,\n  \"high\": 4,\n  \"unit\": \"tbsp\",\n  \"note\": \"dadi says ek bada chammach\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "5 \u00b7 Approve a step",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/jobs/{{jobId}}/steps/3",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "jobs",
+            "{{jobId}}",
+            "steps",
+            "3"
+          ]
+        },
+        "description": "The 'Dadi approved' write.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"verified\": true,\n  \"approvedBy\": \"family\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

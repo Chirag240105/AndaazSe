@@ -1,0 +1,3 @@
+# Runtime dependencies for the pipeline Lambdas.
+# boto3 is present in the Lambda runtime; pinned here so local scripts match.
+boto3>=1.34

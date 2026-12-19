@@ -1,0 +1,292 @@
+openapi: 3.1.0
+info:
+  title: Andaaz Se API
+  version: "1.0.0"
+  description: |
+    Turn one phone video of someone cooking into a structured recipe.
+
+    Pipeline: presigned upload to S3, POST /jobs starts a Step Functions
+    execution, GET /jobs/{jobId} polls. When status is COMPLETE the response
+    carries the whole recipe.
+
+    No authentication in the hackathon build. Add a Cognito authorizer before
+    any public deployment.
+servers:
+  - url: https://{apiId}.execute-api.{region}.amazonaws.com/prod
+    variables:
+      apiId:
+        default: your-api-id
+      region:
+        default: ap-south-1
+tags:
+  - name: upload
+  - name: jobs
+  - name: steps
+
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Liveness check
+      tags: [upload]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  version: { type: string }
+
+  /upload-url:
+    post:
+      operationId: createUploadUrl
+      summary: Get a presigned S3 PUT URL for a video
+      tags: [upload]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, contentType, sizeBytes]
+              properties:
+                filename: { type: string, example: halwa.mp4 }
+                contentType:
+                  type: string
+                  enum: [video/mp4, video/quicktime, video/x-m4v]
+                sizeBytes: { type: integer, example: 41234567 }
+      responses:
+        "200":
+          description: Presigned URL created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uploadUrl: { type: string, format: uri }
+                  s3Key: { type: string, example: jobs/j_8f2c1d/source.mp4 }
+                  jobId: { type: string, example: j_8f2c1d }
+                  expiresIn: { type: integer, example: 900 }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+
+  /jobs:
+    post:
+      operationId: createJob
+      summary: Create a job and start the pipeline
+      tags: [jobs]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [s3Key]
+              properties:
+                s3Key: { type: string, example: jobs/j_8f2c1d/source.mp4 }
+                dishName: { type: string, example: Gajar ka halwa }
+      responses:
+        "201":
+          description: Job created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId: { type: string }
+                  status: { type: string, enum: [QUEUED] }
+                  statusUrl: { type: string }
+                  executionArn: { type: string }
+        "200":
+          description: Job already exists for this upload (idempotent)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobRunning"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /jobs/{jobId}:
+    get:
+      operationId: getJob
+      summary: Poll a job; returns the recipe when complete
+      tags: [jobs]
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Job state
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/JobRunning"
+                  - $ref: "#/components/schemas/JobComplete"
+                  - $ref: "#/components/schemas/JobFailed"
+                discriminator:
+                  propertyName: status
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /jobs/{jobId}/steps/{step}:
+    patch:
+      operationId: updateStep
+      summary: Correct a step, or mark it verified
+      tags: [steps]
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: step
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                low: { type: number, example: 3 }
+                high: { type: number, example: 4 }
+                unit: { type: string, example: tbsp }
+                note: { type: string }
+                verified: { type: boolean }
+                approvedBy: { type: string, example: family }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "409":
+          $ref: "#/components/responses/NotReady"
+
+components:
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Unknown or expired job
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotReady:
+      description: Job is still running
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooLarge:
+      description: Video above the size limit
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          enum: [BAD_REQUEST, JOB_NOT_FOUND, JOB_NOT_READY, TOO_LARGE, PIPELINE_FAILED, THROTTLED, INTERNAL]
+        message: { type: string }
+        retryable: { type: boolean }
+
+    Stage:
+      type: string
+      enum: [QUEUED, LISTENING, WATCHING, UNDERSTANDING, WRITING, DONE]
+
+    Confidence:
+      type: string
+      enum: [high, medium, low]
+
+    RecipeStep:
+      type: object
+      required: [step, said, confidence, start, end, verified]
+      properties:
+        step: { type: integer, example: 4 }
+        said: { type: string, example: "doodh thoda sa daalna, jab gajar ka rang gehra ho jaye" }
+        saidRoman: { type: string }
+        estimate:
+          type: [string, "null"]
+          description: Always a range, never a single number.
+          example: "2 to 3 tbsp milk"
+        confidence: { $ref: "#/components/schemas/Confidence" }
+        cue: { type: string, example: "carrots deep orange and glossy" }
+        start: { type: number, example: 142.0 }
+        end: { type: number, example: 146.5 }
+        frameKey: { type: [string, "null"] }
+        frameUrl: { type: [string, "null"], format: uri }
+        andaazPhrase: { type: [string, "null"], example: "thoda sa" }
+        verified: { type: boolean }
+        approvedBy: { type: [string, "null"] }
+        low: { type: [number, "null"] }
+        high: { type: [number, "null"] }
+        unit: { type: [string, "null"] }
+
+    JobRunning:
+      type: object
+      properties:
+        apiVersion: { type: string }
+        jobId: { type: string }
+        dishName: { type: string }
+        status: { type: string, enum: [QUEUED, RUNNING] }
+        stage: { $ref: "#/components/schemas/Stage" }
+        progress: { type: number, minimum: 0, maximum: 1 }
+        elapsedSeconds: { type: integer }
+
+    JobComplete:
+      type: object
+      properties:
+        apiVersion: { type: string }
+        jobId: { type: string }
+        dishName: { type: string }
+        status: { type: string, enum: [COMPLETE] }
+        stage: { $ref: "#/components/schemas/Stage" }
+        progress: { type: number }
+        elapsedSeconds: { type: integer }
+        videoUrl: { type: [string, "null"], format: uri }
+        summary:
+          type: object
+          properties:
+            steps: { type: integer }
+            andaazPhrases: { type: integer }
+            unverified: { type: integer }
+            language: { type: string }
+        recipe:
+          type: object
+          properties:
+            title: { type: string }
+            serves: { type: string }
+            totalMinutes: { type: integer }
+            steps:
+              type: array
+              items: { $ref: "#/components/schemas/RecipeStep" }
+
+    JobFailed:
+      type: object
+      properties:
+        apiVersion: { type: string }
+        jobId: { type: string }
+        status: { type: string, enum: [FAILED] }
+        failedAt:
+          type: string
+          enum: [EXTRACT_AUDIO, TRANSCRIBE, SAMPLE_FRAMES, AGENT, ASSEMBLE]
+        message: { type: string }
+        retryable: { type: boolean }
